@@ -34,7 +34,7 @@ import org.moqui.gql.search.SearchQueryParser
  * before any data fetching — so a rejected query NEVER touches the DB. Walks the operation once with
  * coerced variables and enforces, with stable agent-actionable error codes (extensions.code):
  *   DEPTH_EXCEEDED · COST_EXCEEDED · FIRST_REQUIRED · FIRST_TOO_LARGE · FIELD_NOT_FILTERABLE ·
- *   OPERATOR_NOT_ALLOWED · BATCH_LIMIT_EXCEEDED
+ *   OPERATOR_NOT_ALLOWED · BATCH_LIMIT_EXCEEDED · COMPLEXITY_EXCEEDED
  * Depth counts entity (node) levels, skipping Relay plumbing (Connection/Edge/PageInfo). Cost mirrors
  * the CostModel: list fan-out multiplies (first * (1 + childCost)), service-backed fields are a fixed
  * high cost, unindexed declared filters add a penalty. Fan-out is threaded down so a service-backed
@@ -50,6 +50,8 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
     final int maxDepth, maxCost, maxFirst, serviceBatchKeyLimit, unindexedFilterPenalty, serviceFixedCost
     final int aggregateFieldCost
     private final long wallClockBudgetMs
+    /** OC211: the most selections the cost walk visits before it refuses the query (COMPLEXITY_EXCEEDED, at once). */
+    final int maxWalkSteps
     private final long deadlineNanos
     private final int bucketSize, restoreRate
     /** Throttle bucket key — the API-key id for the public realm, ec.user.userId for the session realm.
@@ -76,6 +78,7 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
         this.unindexedFilterPenalty = cfg.unindexedFilterPenalty; this.serviceFixedCost = cfg.serviceFixedCost
         this.aggregateFieldCost = (cfg.aggregateFieldCost != null ? cfg.aggregateFieldCost : 5)
         this.wallClockBudgetMs = (cfg.wallClockBudgetMs != null ? cfg.wallClockBudgetMs : 30000)
+        this.maxWalkSteps = (cfg.maxWalkSteps != null ? cfg.maxWalkSteps : 50000)
         this.bucketSize = (cfg.bucketSize != null ? cfg.bucketSize : maxCost)
         this.restoreRate = (cfg.restoreRate != null ? cfg.restoreRate : 50)
         // per-request deadline (instance is built per request); System.nanoTime is fine in component code
@@ -133,6 +136,19 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
         Map<String, FragmentDefinition> frags
         List<GraphQLError> errors = new ArrayList<>()
         int maxDepthSeen = 0
+        int steps = 0
+        /** OC211: a fragment's cost by (fragment, type, depth, fan-out). Those four decide everything its walk computes
+         *  (cost, depth reached, the batch-limit check), so a spread seen again reuses the answer instead of walking the
+         *  fragment again: an acyclic doubling chain then costs steps linear in its length, not 2^n. */
+        private final Map<String, Long> fragmentCosts = new HashMap<>()
+
+        /** OC211: count one visited selection; past maxWalkSteps the query is refused here, mid-walk, so no document can
+         *  hold a request thread in the walk (the wall-clock deadline is checked only once fields are fetched). */
+        private void step() {
+            if (++steps > maxWalkSteps) throw new AbortExecutionException([err(
+                    "query is too complex to cost: its walk exceeded " + maxWalkSteps + " steps", "COMPLEXITY_EXCEEDED",
+                    [maxSteps: (Object) maxWalkSteps])])
+        }
 
         /** Cost of a selection under `type`; `depth` = entity nesting so far, `fanout` = product of
          *  enclosing list `first`s (the service-backed blast radius). Records violations into errors. */
@@ -140,6 +156,7 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
             if (sel == null || type == null) return 0L
             long total = 0L
             for (Selection s in sel.getSelections()) {
+                step()
                 if (s instanceof Field) {
                     total = sat(total + fieldCost((Field) s, type, depth, fanout))
                 } else if (s instanceof InlineFragment) {
@@ -150,7 +167,10 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
                     FragmentDefinition fd = frags?.get(((FragmentSpread) s).getName())
                     if (fd != null) {
                         GraphQLObjectType ft = fragType(fd.getTypeCondition()?.getName(), type)
-                        total = sat(total + cost(fd.getSelectionSet(), ft, depth, fanout))
+                        String key = fd.getName() + "|" + ft?.getName() + "|" + depth + "|" + fanout
+                        Long c = fragmentCosts.get(key)
+                        if (c == null) { c = cost(fd.getSelectionSet(), ft, depth, fanout); fragmentCosts.put(key, c) }
+                        total = sat(total + c)
                     }
                 }
             }

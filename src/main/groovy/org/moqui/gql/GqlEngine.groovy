@@ -72,6 +72,7 @@ class GqlEngine {
                 serviceFixedCost     : (sysOr("gql.serviceFixedCost", "25")) as int,
                 aggregateFieldCost   : (sysOr("gql.aggregateFieldCost", "5")) as int,
                 wallClockBudgetMs    : (sysOr("gql.wallClockBudgetMs", "30000")) as int,
+                maxWalkSteps         : (sysOr("gql.maxWalkSteps", "50000")) as int,
                 bucketSize           : (sysOr("gql.throttle.bucketSize", sysOr("gql.maxCost", "1000"))) as int,
                 restoreRate          : (sysOr("gql.throttleRestoreRate", "50")) as int]
     }
