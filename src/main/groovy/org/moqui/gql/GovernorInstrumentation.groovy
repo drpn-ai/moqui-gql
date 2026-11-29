@@ -219,7 +219,7 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
                 int eff = clampFirst(first != null ? first : last)
                 if (atRoot) validateQuery(field, rootQ)
                 GraphQLObjectType nodeType = nodeType((GraphQLObjectType) named)
-                long child = nodeType != null ? cost(nodeSel(field), nodeType, depth + 1, sat(fanout * eff)) : 0L
+                long child = nodeType != null ? cost(nodeSelections(field), nodeType, depth + 1, sat(fanout * eff)) : 0L
                 bumpDepth(depth + 1)
                 long c = sat((long) eff * (1L + child))
                 if (atRoot && rootQ != null) c = sat(c + unindexedPenalty(field, rootQ))
@@ -294,6 +294,34 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
 
         private void bumpDepth(int d) { if (d > maxDepthSeen) maxDepthSeen = d }
 
+        /** OC243: every node selection a connection field reaches, joined into one set: under every edges and every node
+         *  (any alias; same-name copies merge at execution and aliased copies each run, so all of them are costed), through
+         *  inline and named fragments on the connection and on the edge. A named fragment is expanded once per level. */
+        private SelectionSet nodeSelections(Field connField) {
+            List<Selection> out = new ArrayList<>()
+            for (Field edges in fieldsNamed(connField.getSelectionSet(), "edges", new HashSet<String>()))
+                for (Field node in fieldsNamed(edges.getSelectionSet(), "node", new HashSet<String>()))
+                    if (node.getSelectionSet() != null) out.addAll(node.getSelectionSet().getSelections())
+            return out.isEmpty() ? null : SelectionSet.newSelectionSet(out).build()
+        }
+
+        private List<Field> fieldsNamed(SelectionSet sel, String name, Set<String> seenFragments) {
+            List<Field> out = new ArrayList<>()
+            if (sel == null) return out
+            for (Selection s in sel.getSelections()) {
+                step()
+                if (s instanceof Field) {
+                    if (name.equals(((Field) s).getName())) out.add((Field) s)
+                } else if (s instanceof InlineFragment) {
+                    out.addAll(fieldsNamed(((InlineFragment) s).getSelectionSet(), name, seenFragments))
+                } else if (s instanceof FragmentSpread) {
+                    FragmentDefinition fd = frags?.get(((FragmentSpread) s).getName())
+                    if (fd != null && seenFragments.add(fd.getName())) out.addAll(fieldsNamed(fd.getSelectionSet(), name, seenFragments))
+                }
+            }
+            return out
+        }
+
         private GraphQLObjectType fragType(String name, GraphQLObjectType fallback) {
             if (name == null) return fallback
             def t = built.schema.getType(name)
@@ -302,11 +330,6 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
     }
 
     // ---- AST/type helpers ----
-    private static SelectionSet nodeSel(Field connField) {
-        Field edges = subField(connField.getSelectionSet(), "edges")
-        Field node = edges != null ? subField(edges.getSelectionSet(), "node") : null
-        return node != null ? node.getSelectionSet() : null
-    }
     private static SelectionSet nodeSelOrSelf(Field f) { return f.getSelectionSet() }
 
     private GraphQLObjectType nodeType(GraphQLObjectType connType) {
@@ -318,12 +341,6 @@ class GovernorInstrumentation extends SimplePerformantInstrumentation {
         if (node == null) return null
         GraphQLType nt = unwrapAll(node.getType())
         return (nt instanceof GraphQLObjectType) ? (GraphQLObjectType) nt : null
-    }
-
-    private static Field subField(SelectionSet sel, String name) {
-        if (sel == null) return null
-        for (Selection s in sel.getSelections()) if (s instanceof Field && name.equals(((Field) s).getName())) return (Field) s
-        return null
     }
 
     private static GraphQLType unwrapAll(GraphQLType t) {
