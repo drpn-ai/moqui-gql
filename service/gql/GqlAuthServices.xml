@@ -25,11 +25,12 @@
             <parameter name="companyUserGroupId"><description>The tenant the key is fixed to: the caller's active tenant.</description></parameter>
         </out-parameters>
         <actions>
-            <set field="companyUserGroupId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupId(ec)"/>
-            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdmin(ec, companyUserGroupId)">
+            <!-- DAR-BE-417 (D41): a write re-checks live; the key outlives the request, so it is stamped with the re-checked tenant. -->
+            <set field="companyUserGroupId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupIdLive(ec)"/>
+            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdminLive(ec, companyUserGroupId)">
                 <return error="true" message="Minting a public GraphQL API key requires tenant-admin access to the active tenant."/></if>
             <!-- A profile sets the key's cost and throttle limits; a tenant admin does not choose its own. -->
-            <if condition="profileId &amp;&amp; !darpan.facade.common.TenantAccessSupport.isSuperAdmin(ec)">
+            <if condition="profileId &amp;&amp; !darpan.facade.common.TenantAccessSupport.isSuperAdminLive(ec)">
                 <return error="true" message="Only a super-admin can give an API key a cost profile."/></if>
             <!-- DAR-BE-267: every key has an end, at most gql.apiKey.maxDays away. -->
             <set field="nowStamp" from="ec.user.nowTimestamp"/>
@@ -153,8 +154,8 @@
             Idempotent. Active tenant's keys only.</description>
         <in-parameters><parameter name="apiKeyId" required="true"/></in-parameters>
         <actions>
-            <set field="activeTenantId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupId(ec)"/>
-            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdmin(ec, activeTenantId)">
+            <set field="activeTenantId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupIdLive(ec)"/>
+            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdminLive(ec, activeTenantId)">
                 <return error="true" message="Disabling a public GraphQL API key requires tenant-admin access to the active tenant."/></if>
             <entity-find-one entity-name="moqui.gql.GqlApiKey" value-field="key" for-update="true"/>
             <if condition="key == null || key.companyUserGroupId != activeTenantId">
@@ -188,8 +189,8 @@
             <parameter name="oldKeyExpireDate" type="Timestamp"><description>When the old key stops working.</description></parameter>
         </out-parameters>
         <actions>
-            <set field="activeTenantId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupId(ec)"/>
-            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdmin(ec, activeTenantId)">
+            <set field="activeTenantId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupIdLive(ec)"/>
+            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdminLive(ec, activeTenantId)">
                 <return error="true" message="Rotating a public GraphQL API key requires tenant-admin access to the active tenant."/></if>
             <if condition="graceMinutes == null || graceMinutes &lt; 0 || graceMinutes &gt; 1440">
                 <return error="true" message="graceMinutes must be between 0 and 1440"/></if>
