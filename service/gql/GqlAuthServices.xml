@@ -23,6 +23,7 @@
             <parameter name="apiKey"><description>The RAW key, shown ONCE and not recoverable. Deliver securely to the client.</description></parameter>
             <parameter name="apiKeyId"/>
             <parameter name="companyUserGroupId"><description>The tenant the key is fixed to: the caller's active tenant.</description></parameter>
+            <parameter name="expireDate" type="Timestamp"><description>When the key stops working (the maximum when none was asked for).</description></parameter>
         </out-parameters>
         <actions>
             <!-- DAR-BE-417 (D41): a write re-checks live; the key outlives the request, so it is stamped with the re-checked tenant. -->
@@ -125,13 +126,16 @@
 
     <service verb="list" noun="ApiKeys" authenticate="true" allow-remote="true">
         <description>The active tenant's public GraphQL API keys, newest first: id, label (clientName), tenant, profile,
-            whether enabled, created (and by whom), expires and last used (to the minute). Never the key or its digest.</description>
+            whether enabled, created (and by whom), expires and last used (to the minute). Never the key or its digest.
+            DAR-DOCS-010: gated live, like the writes: a tenant admin demoted since this request's access scope was built
+            no longer sees the keys.</description>
         <out-parameters>
             <parameter name="apiKeys" type="List"><description>One Map per key; see the service description.</description></parameter>
+            <parameter name="maxDays" type="Integer"><description>The longest a key may last from mint or rotation (gql.apiKey.maxDays).</description></parameter>
         </out-parameters>
         <actions>
-            <set field="activeTenantId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupId(ec)"/>
-            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdmin(ec, activeTenantId)">
+            <set field="activeTenantId" from="darpan.facade.common.TenantAccessSupport.currentActiveTenantUserGroupIdLive(ec)"/>
+            <if condition="!darpan.facade.common.TenantAccessSupport.isTenantAdminLive(ec, activeTenantId)">
                 <return error="true" message="Listing public GraphQL API keys requires tenant-admin access to the active tenant."/></if>
             <entity-find entity-name="moqui.gql.GqlApiKey" list="keyList" use-cache="false">
                 <econdition field-name="companyUserGroupId" from="activeTenantId"/>
@@ -139,6 +143,7 @@
                 <order-by field-name="-createdDate"/>
             </entity-find>
             <set field="nowStamp" from="ec.user.nowTimestamp"/>
+            <set field="maxDays" from="org.moqui.gql.auth.ApiKeyLifetime.maxDays()"/>
             <set field="apiKeys" from="[]"/>
             <iterate list="keyList" entry="key">
                 <script>apiKeys.add([apiKeyId: key.apiKeyId, clientName: key.clientName, companyUserGroupId: key.companyUserGroupId,
@@ -186,6 +191,7 @@
         <out-parameters>
             <parameter name="apiKey"><description>The RAW new key, shown ONCE and not recoverable.</description></parameter>
             <parameter name="newApiKeyId"/>
+            <parameter name="newKeyExpireDate" type="Timestamp"><description>When the new key stops working.</description></parameter>
             <parameter name="oldKeyExpireDate" type="Timestamp"><description>When the old key stops working.</description></parameter>
         </out-parameters>
         <actions>
@@ -204,14 +210,14 @@
             <set field="latestExpireDate" from="org.moqui.gql.auth.ApiKeyLifetime.latestExpireDate(nowStamp)"/>
             <if condition="expireDate != null &amp;&amp; expireDate.after(latestExpireDate)">
                 <return error="true" message="An API key can last at most ${org.moqui.gql.auth.ApiKeyLifetime.maxDays()} days; choose an expiry on or before ${latestExpireDate}."/></if>
-            <set field="newExpireDate" from="expireDate ?: (oldKey.expireDate != null &amp;&amp; oldKey.expireDate.before(latestExpireDate) ? oldKey.expireDate : latestExpireDate)"/>
+            <set field="newKeyExpireDate" from="expireDate ?: (oldKey.expireDate != null &amp;&amp; oldKey.expireDate.before(latestExpireDate) ? oldKey.expireDate : latestExpireDate)"/>
 
             <set field="apiKey" from="org.moqui.gql.auth.ApiKeyHasher.generateRawKey()"/>
             <set field="newApiKeyId" from="ec.entity.sequencedIdPrimary('moqui.gql.GqlApiKey', null, null)"/>
             <entity-make-value entity-name="moqui.gql.GqlApiKey" value-field="newKey"
                     map="[apiKeyId:newApiKeyId, keyHash:org.moqui.gql.auth.ApiKeyHasher.sha256Hex(apiKey),
                           companyUserGroupId:oldKey.companyUserGroupId, profileId:oldKey.profileId, clientName:oldKey.clientName,
-                          enabled:'Y', expireDate:newExpireDate, createdDate:nowStamp, createdByUserId:ec.user.userId]"/>
+                          enabled:'Y', expireDate:newKeyExpireDate, createdDate:nowStamp, createdByUserId:ec.user.userId]"/>
             <entity-create value-field="newKey"/>
 
             <set field="graceEnd" from="new java.sql.Timestamp(nowStamp.time + graceMinutes * 60000L)"/>
@@ -220,7 +226,7 @@
             <set field="oldKeyExpireDate" from="oldKey.expireDate"/>
             <service-call name="create#darpan.admin.AdminAuditLog" in-map="[adminUserId:ec.user.userId,
                     serviceName:'gql.GqlAuthServices.rotate#ApiKey', targetType:'GqlApiKey', targetId:newApiKeyId,
-                    detailText:'Rotated public GraphQL API key ' + apiKeyId + ' to ' + newApiKeyId + ' (client \'' + oldKey.clientName + '\') for tenant ' + oldKey.companyUserGroupId + '; new key expires ' + newExpireDate + ', old key ends ' + oldKeyExpireDate,
+                    detailText:'Rotated public GraphQL API key ' + apiKeyId + ' to ' + newApiKeyId + ' (client \'' + oldKey.clientName + '\') for tenant ' + oldKey.companyUserGroupId + '; new key expires ' + newKeyExpireDate + ', old key ends ' + oldKeyExpireDate,
                     auditTimestamp:nowStamp]"/>
             <!-- Identity only: never the raw key or a digest. -->
             <log level="info" message="gql: rotated API key apiKeyId=${apiKeyId} -> ${newApiKeyId} client='${oldKey.clientName}' tenant=${oldKey.companyUserGroupId}; old key ends ${oldKeyExpireDate}"/>
