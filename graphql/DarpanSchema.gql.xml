@@ -44,7 +44,7 @@
     <root-query name="auditReport" description="An audit's report for one morning, from the tenant of the API key." target-type="AuditReportDocument" service="true"
             service-name="audit.AuditReportServices.get#AuditReportGraph" service-out="report" tenant-param="companyUserGroupId">
         <arg name="audit" description="The audit's code, e.g. month-close." type="String" required="true"/>
-        <arg name="date" description="The morning to describe, YYYY-MM-DD; blank is today in the tenant's time zone." type="String"/>
+        <arg name="date" description="The morning to describe, YYYY-MM-DD. Blank is the last morning that was due: yesterday until the audit's scheduled time today (in its schedule's time zone), then today in the tenant's time zone. Blank is today when the audit's schedule is off, a check of it already ran today, or `period` had not started yesterday." type="String"/>
         <arg name="period" description="Which period's run, e.g. 2026-10 while October is extended; blank is the morning's own period." type="String"/>
     </root-query>
     <root-query name="auditFinding" description="One finding by id, with its records, evidence, fix and history. Another tenant's finding reads as not found." target-type="AuditFindingDocument" service="true"
@@ -58,7 +58,7 @@
             service-out="page" tenant-param="companyUserGroupId"
             search-keys="audit:eq statement:eq,in category:eq,in state:eq,in period:eq,in priority:eq,in firstFound:eq,gt,gte,lt,lte"
             sort-keys="FIRST_FOUND:firstFound STATEMENT:statement">
-        <arg name="first" description="Return the first n findings, 1 to 100; default 50." type="Int"/>
+        <arg name="first" description="Return the first n findings, 1 to 100. Optional: without it a page holds 50." type="Int"/>
         <arg name="after" description="Return findings after this cursor (pageInfo.endCursor). A cursor belongs to its sortKey and reverse."/>
     </root-query>
 
@@ -82,7 +82,7 @@
         <edge name="window" description="The days the checks read." kind="embedded" target-type="AuditWindow"/>
     </gql-type>
     <gql-type name="AuditTenant" description="The tenant the report belongs to.">
-        <field name="id" description="The tenant's id, e.g. `GORJANA`."/>
+        <field name="id" description="The tenant's id."/>
         <field name="name" description="The tenant's display name."/>
         <field name="timeZone" description="The IANA zone that every `Date`, `DateTime` and day window in this document uses."/>
     </gql-type>
@@ -92,7 +92,7 @@
         <field name="period" description="How the audit reports its period: `day`, `month` or `quarter`."/>
     </gql-type>
     <gql-type name="AuditWindow" description="The days the checks read, both ends inclusive, in the tenant's time zone.">
-        <field name="from" description="The first day the checks read: the period's first day, so every open finding of the period is examined again each morning (DAR-BE-091)."/>
+        <field name="from" description="The first day the checks read: the period's first day, so every open finding of the period is examined again each morning."/>
         <field name="thru" description="The last day the checks read, inclusive: `date` itself while the period is current (&quot;on the 14th it reconciles 1-14&quot;), the period's last day once it has ended."/>
     </gql-type>
     <gql-type name="AuditHealth" description="Whether this morning's reads and checks can be trusted.">
@@ -304,7 +304,7 @@
         <edge name="conclusion" description="The named class of the finding, from the tenant's conclusion catalog." kind="embedded" target-type="Conclusion"/>
     </gql-type>
     <gql-type name="Conclusion" description="A conclusion from the tenant's conclusion catalog.">
-        <field name="code" description="The conclusion's code, e.g. CONC_NO_ETAIL_ID."/>
+        <field name="code" description="The conclusion's code."/>
         <field name="label" description="The conclusion's name in plain words."/>
     </gql-type>
     <gql-type name="Fix" description="Who fixes the finding, where, how, and how Darpan confirms it.">
