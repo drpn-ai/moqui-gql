@@ -250,6 +250,7 @@
         <edge name="category" description="The category of the statement it breaks." kind="embedded" target-type="CategoryRef"/>
         <edge name="statement" description="The statement it breaks." kind="embedded" target-type="StatementRef"/>
         <edge name="priority" description="How urgent it is and where that level came from." kind="embedded" target-type="FindingPriority"/>
+        <edge name="hints" description="The statement's hints judged on this finding's records, in the statement's order; `[]` when it has none." kind="embedded" target-type="FindingHint" list="true"/>
         <edge name="check" description="The check that found it." kind="embedded" target-type="CheckRef"/>
         <edge name="status" description="Where the finding stands now." kind="embedded" target-type="FindingStatus"/>
         <edge name="records" description="The record ids in each system." kind="embedded" target-type="FindingRecord" list="true"/>
@@ -271,6 +272,13 @@
         <field name="level" description="`P0`, `P1`, `P2` or `KNOWN`."/>
         <field name="source" description="`reason` when the finding's reason sets the level, `statement` when it is the statement's own."/>
         <field name="reason" description="The reason's name when `source` is `reason`; null otherwise."/>
+    </gql-type>
+    <gql-type name="FindingHint" description="One yes/no fact about a finding's records, from a field the check already reads; it never changes the finding's reason or level.">
+        <field name="id" description="The hint's id within its statement."/>
+        <field name="label" description="The fact in plain words, e.g. &quot;Has a payment preference&quot;."/>
+        <field name="why" description="Why the fact matters; null when the statement gives no reason."/>
+        <field name="passed" description="Whether the record shows the fact; null when unknown: no record of that system, or a field the read never returned." type="Boolean"/>
+        <field name="problem" description="Why the hint could not be judged as written; null when it was."/>
     </gql-type>
     <gql-type name="CheckRef" description="The check that found a finding.">
         <field name="id" description="The check that found it."/>
